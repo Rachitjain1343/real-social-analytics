@@ -45,6 +45,20 @@ def run_checks(raw: dict[str, pd.DataFrame], marts: dict[str, pd.DataFrame], tod
             problems.append("daily_kpis: posts by area do not add up to total posts")
         if kpis["day"].max() != today:
             problems.append("daily_kpis: does not reach today")
+    weekly = marts["weekly_kpis"]
+    if not weekly.empty and weekly["posts"].sum() != len(raw["posts"]):
+        problems.append("weekly_kpis: post count does not match raw posts")
+    if not weekly.empty and not kpis.empty:
+        if (weekly["active_users"] < 0).any() or weekly["week"].duplicated().any():
+            problems.append("weekly_kpis: negative counts or duplicate weeks")
+    fc = marts["weekly_forecast"]
+    if not fc.empty:
+        if (fc[["predicted", "lower", "upper"]] < 0).any().any():
+            problems.append("weekly_forecast: negative prediction")
+        if ((fc["lower"] > fc["predicted"]) | (fc["predicted"] > fc["upper"])).any():
+            problems.append("weekly_forecast: prediction outside its own interval")
+        if fc[["predicted", "lower", "upper"]].isna().any().any():
+            problems.append("weekly_forecast: missing values")
     funnel = marts["activation_funnel"]["users"].tolist()
     if funnel != sorted(funnel, reverse=True):
         problems.append("activation_funnel: a later step has more users than an earlier one")

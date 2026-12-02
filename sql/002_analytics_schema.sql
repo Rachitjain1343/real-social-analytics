@@ -54,6 +54,26 @@ create table if not exists analytics.daily_kpis (
     follows int not null,
     reports int not null
 );
+create table if not exists analytics.weekly_kpis (
+    week date primary key,              -- Monday of the week, India time
+    active_users int not null,          -- distinct people active that week (not a sum of days)
+    posts int not null,
+    complete boolean not null           -- false for the week still in progress
+);
+create table if not exists analytics.weekly_forecast (
+    metric text not null,               -- active_users / posts
+    target_week date not null,          -- Monday of the week being predicted
+    horizon int not null,               -- 1 = this week, 2 = next week
+    predicted double precision not null,
+    lower double precision not null,    -- 80% prediction interval
+    upper double precision not null,
+    weeks_used int not null,            -- complete weeks the model was fitted on
+    slope double precision not null,    -- change per week
+    mae double precision,               -- backtest: mean absolute error, one week ahead
+    naive_mae double precision,         -- same, for "same as last week"
+    model text not null,
+    primary key (metric, target_week)
+);
 create table if not exists analytics.activity_heatmap (
     weekday int not null,               -- 0 = Monday
     hour int not null,                  -- 0-23, India time

@@ -9,6 +9,7 @@ from datetime import date
 import pandas as pd
 
 from .db import TIMEZONE
+from .forecast import forecast
 
 DOMAINS = ["physical", "academic", "social"]
 RETENTION_WEEKS = 8
@@ -137,6 +138,29 @@ def weekly_retention(raw: dict[str, pd.DataFrame], today: date) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=cols)
 
 
+def weekly_kpis(raw: dict[str, pd.DataFrame], daily: pd.DataFrame, today: date) -> pd.DataFrame:
+    """One row per week (Monday, India time): distinct active users and posts.
+    Weekly active users are counted from the events, not summed from days, so a
+    person active on 5 days counts once. `complete` is False for the current week."""
+    cols = ["week", "active_users", "posts", "complete"]
+    if daily.empty:
+        return pd.DataFrame(columns=cols)
+    days = pd.Series(pd.to_datetime(daily["day"]))
+    weeks = (days - pd.to_timedelta(days.dt.day_of_week, unit="D")).dt.date
+    out = pd.DataFrame({"week": sorted(set(weeks))})
+    posts = daily.assign(week=weeks.values).groupby("week")["posts"].sum()
+    out["posts"] = out["week"].map(posts).fillna(0).astype(int)
+    events = activity_events(raw)
+    if events.empty:
+        out["active_users"] = 0
+    else:
+        wau = events.assign(week=_week(events["created_at"])).groupby("week")["user_id"].nunique()
+        out["active_users"] = out["week"].map(wau).fillna(0).astype(int)
+    this_week = today - pd.Timedelta(days=today.weekday())
+    out["complete"] = out["week"] < this_week
+    return out[cols]
+
+
 def totals(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
     users = raw["users"]
     active = users.loc[users["is_active"].astype(bool)]
@@ -154,8 +178,12 @@ def totals(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
 
 
 def build_marts(raw: dict[str, pd.DataFrame], today: date) -> dict[str, pd.DataFrame]:
+    daily = daily_kpis(raw, today)
+    weekly = weekly_kpis(raw, daily, today)
     return {
-        "daily_kpis": daily_kpis(raw, today),
+        "daily_kpis": daily,
+        "weekly_kpis": weekly,
+        "weekly_forecast": forecast(weekly, today),
         "activity_heatmap": activity_heatmap(raw["posts"]),
         "activation_funnel": activation_funnel(raw["users"], raw["posts"]),
         "weekly_retention": weekly_retention(raw, today),

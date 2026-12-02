@@ -2,7 +2,7 @@
 
 An end-to-end **data pipeline and dashboard** for [Real Social](https://realsocial.co.in), a social app where people post only their real progress in physical, academic and social life.
 
-Every 15 minutes, a Python pipeline **extracts** new activity from the app's production PostgreSQL database, **transforms** it with pandas into analytics tables, checks the data quality, and **loads** the results. A Streamlit dashboard reads those tables to show growth, content, engagement and retention.
+Every 15 minutes, a Python pipeline **extracts** new activity from the app's production PostgreSQL database, **transforms** it with pandas into analytics tables, checks the data quality, and **loads** the results. A Streamlit dashboard reads those tables to show growth, content, engagement and retention, and a scikit-learn linear regression forecasts next week's active users and posts.
 
 ```mermaid
 flowchart LR
@@ -10,7 +10,7 @@ flowchart LR
         T[(App tables)] --> V["etl_src views<br/>safe columns only"]
     end
     subgraph GA["GitHub Actions · every 15 min"]
-        E[Extract<br/>incremental] --> X[Transform<br/>pandas] --> C{Data-quality<br/>checks} -->|pass| L[Load]
+        E[Extract<br/>incremental] --> X[Transform<br/>pandas] --> M[Forecast<br/>scikit-learn] --> C{Data-quality<br/>checks} -->|pass| L[Load]
         C -->|fail| F[Run marked failed,<br/>last good data kept]
     end
     V -->|etl_pipeline role| E
@@ -27,6 +27,7 @@ flowchart LR
 | **Content** | What do people post about (physical / academic / social)? When during the week do they post? |
 | **Engagement** | Do people react, ask "how did you do it?", answer and follow each other? |
 | **Retention & funnel** | Do new users make a first post, a second, a habit? Do they come back in later weeks? |
+| **Forecast** | How many active users and posts should we expect next week, how sure is that, and does the model beat a naive guess? |
 | **Pipeline health** | Is the data fresh? Did recent runs pass their checks? |
 
 ## Design decisions
@@ -38,16 +39,17 @@ flowchart LR
 - **Data-quality gates.** Runs stop on duplicate ids, future timestamps, unexpected categories, rows pointing to users that don't exist, totals that don't add up, or a funnel that widens. The dashboard keeps showing the last good data.
 - **Least privilege and data minimisation.** The pipeline never touches the app's tables directly. It reads `etl_src` views that expose only ids, timestamps, categories and flags: no names, emails, password hashes, post text or photos. Two database roles separate the pipeline (read views, write analytics) from the dashboard (read analytics only, read-only transactions).
 - **"Live" without a streaming stack.** The charts update every 15 minutes through the pipeline. A small database view gives a few counts straight from the app, which the dashboard refreshes every 30 seconds.
+- **Forecast that is honest about little data.** A scikit-learn `LinearRegression` fits a trend through the last 12 complete weeks (the week in progress is never used to fit) and predicts this week and next week, with an 80% prediction interval that widens further out. It only runs once there are 4 complete weeks. A walk-forward backtest refits on the weeks before each recent week, predicts it, and compares the error with "same as last week", so the dashboard says plainly whether the model is earning its keep. Weekly active users are counted as distinct people per week, not summed from daily counts. Forecasts go through the same data-quality gate (no negatives, prediction inside its interval).
 - **Time zones.** The app's "day" is the Indian calendar day, so all timestamps are converted to `Asia/Kolkata` before grouping by day, week or hour.
 - **Accessible charts.** One fixed colour per area across every chart, colour palettes checked for colour-blind separation and contrast, a hover tooltip on every mark, and a table view under each chart.
 
 ## Project layout
 
 ```
-pipeline/        extract.py · transform.py · checks.py · load.py · run.py
+pipeline/        extract.py · transform.py · forecast.py · checks.py · load.py · run.py
 sql/             001 source views · 002 analytics schema · 003 roles
 dashboard/       Streamlit app (app.py + one file per page)
-tests/           pytest tests for the transforms and checks
+tests/           pytest tests for the transforms, forecast and checks
 scripts/         setup_db.py (one-time database setup)
 .github/workflows/pipeline.yml   the 15-minute schedule
 ```
@@ -68,4 +70,4 @@ In production, `PIPELINE_DATABASE_URL` is a GitHub Actions secret, and `DASHBOAR
 
 ## Tech
 
-Python · pandas · SQLAlchemy · PostgreSQL (Supabase) · GitHub Actions · Streamlit · Altair · pytest
+Python · pandas · SQLAlchemy · PostgreSQL (Supabase) · GitHub Actions · Streamlit · Altair · pytest · scikit-learn
